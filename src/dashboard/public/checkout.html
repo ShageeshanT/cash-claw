@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Checkout · CashClaw</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    background: #0f1115;
+    color: #e7eaf0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .card {
+    width: 100%;
+    max-width: 480px;
+    background: #1a1d24;
+    border: 1px solid #2a2f3a;
+    border-radius: 16px;
+    padding: 28px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.4);
+  }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .muted { color: #8a93a4; font-size: 13px; }
+  .amount {
+    margin: 18px 0 24px;
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .desc { color: #c7cdd9; margin-bottom: 24px; font-size: 14px; }
+  .providers { display: flex; flex-direction: column; gap: 10px; }
+  .provider {
+    width: 100%;
+    text-align: left;
+    background: #232732;
+    border: 1px solid #2f3441;
+    border-radius: 12px;
+    padding: 14px 16px;
+    color: #e7eaf0;
+    font-size: 15px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: border-color .15s, transform .05s;
+  }
+  .provider:hover { border-color: #4a8cff; }
+  .provider:active { transform: scale(.99); }
+  .provider .label { display: flex; flex-direction: column; gap: 2px; }
+  .provider .sub { color: #8a93a4; font-size: 12px; }
+  .provider .arrow { color: #8a93a4; }
+  .empty {
+    padding: 18px;
+    background: #2a1f1f;
+    border: 1px solid #5a3030;
+    border-radius: 12px;
+    color: #ffb4b4;
+    font-size: 14px;
+  }
+  .status {
+    padding: 14px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    font-size: 14px;
+  }
+  .status.ok { background: #1d3324; color: #88e0a0; border: 1px solid #2c5b3a; }
+  .status.warn { background: #33291d; color: #ffd28a; border: 1px solid #5b462c; }
+  .bank-details {
+    background: #232732;
+    border: 1px solid #2f3441;
+    border-radius: 12px;
+    padding: 16px;
+    margin-top: 12px;
+    font-size: 14px;
+  }
+  .bank-details dl { margin: 0; display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; }
+  .bank-details dt { color: #8a93a4; }
+  .bank-details dd { margin: 0; word-break: break-all; }
+  footer { text-align: center; margin-top: 22px; font-size: 12px; color: #5e6675; }
+  .err { color: #ff8e8e; font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div id="root">Loading…</div>
+  <footer>Secured by CashClaw</footer>
+</div>
+<script>
+const intentId = location.pathname.split('/').pop();
+const params = new URLSearchParams(location.search);
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error((await res.json()).error?.message || res.statusText);
+  return res.json();
+}
+
+function money(amount, currency) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function render() {
+  const root = document.getElementById('root');
+  let intent;
+  try {
+    intent = await api(`/api/payments/intents/${intentId}`);
+  } catch (e) {
+    root.innerHTML = `<h1>Not found</h1><p class="muted">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+
+  if (intent.status === 'paid') {
+    root.innerHTML = `
+      <h1>Payment received</h1>
+      <div class="status ok">Thanks — your payment was confirmed.</div>
+      <div class="muted">Reference: ${escapeHtml(intent.id)}</div>
+    `;
+    return;
+  }
+
+  const { providers } = await api(`/api/payments/providers?currency=${encodeURIComponent(intent.currency)}`);
+
+  let banner = '';
+  if (params.get('done')) banner = `<div class="status warn">Waiting for confirmation from the payment provider…</div>`;
+  else if (params.get('cancelled')) banner = `<div class="status warn">Payment cancelled. Pick another method to try again.</div>`;
+
+  const list = providers.length === 0
+    ? `<div class="empty">No payment methods are enabled for ${escapeHtml(intent.currency)}. Ask the agent owner to enable one.</div>`
+    : `<div class="providers">${providers.map((p) => `
+        <button class="provider" data-id="${escapeHtml(p.id)}">
+          <span class="label">
+            <span>${escapeHtml(p.label)}</span>
+            ${p.mode && p.mode !== 'live' && p.mode !== 'production' ? `<span class="sub">${escapeHtml(p.mode)} mode</span>` : ''}
+          </span>
+          <span class="arrow">→</span>
+        </button>
+      `).join('')}</div>`;
+
+  root.innerHTML = `
+    <h1>${escapeHtml(intent.description)}</h1>
+    <div class="muted">Order ${escapeHtml(intent.id)}</div>
+    <div class="amount">${money(intent.amount, intent.currency)}</div>
+    ${banner}
+    <div class="desc">Choose how you want to pay:</div>
+    ${list}
+    <div id="result"></div>
+  `;
+
+  root.querySelectorAll('.provider').forEach((btn) => {
+    btn.addEventListener('click', () => start(btn.dataset.id));
+  });
+}
+
+async function start(provider) {
+  const result = document.getElementById('result');
+  result.innerHTML = `<div class="muted" style="margin-top:14px">Preparing ${escapeHtml(provider)}…</div>`;
+  try {
+    const res = await api(`/api/payments/intents/${intentId}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider }),
+    });
+    if (res.type === 'redirect' && res.url) {
+      location.href = res.url;
+      return;
+    }
+    if (res.type === 'form' && res.html) {
+      document.open();
+      document.write(res.html);
+      document.close();
+      return;
+    }
+    if (res.type === 'instructions') {
+      const d = res.details;
+      result.innerHTML = `
+        <div class="bank-details">
+          <h3 style="margin:0 0 10px;font-size:15px">Bank transfer details</h3>
+          <dl>
+            <dt>Account name</dt><dd>${escapeHtml(d.account_name)}</dd>
+            <dt>Account #</dt><dd>${escapeHtml(d.account_number)}</dd>
+            ${d.bank ? `<dt>Bank</dt><dd>${escapeHtml(d.bank)}</dd>` : ''}
+            ${d.branch ? `<dt>Branch</dt><dd>${escapeHtml(d.branch)}</dd>` : ''}
+            ${d.swift ? `<dt>SWIFT</dt><dd>${escapeHtml(d.swift)}</dd>` : ''}
+            <dt>Reference</dt><dd><strong>${escapeHtml(d.reference)}</strong></dd>
+          </dl>
+          ${d.instructions ? `<p class="muted" style="margin-top:10px">${escapeHtml(d.instructions)}</p>` : ''}
+          <p class="muted" style="margin-top:10px">Use the reference above when transferring. Your order will be confirmed manually.</p>
+        </div>
+      `;
+      return;
+    }
+    if (res.type === 'already_paid') {
+      location.reload();
+      return;
+    }
+    result.innerHTML = `<div class="err">Unexpected response from provider.</div>`;
+  } catch (err) {
+    result.innerHTML = `<div class="err">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+render();
+</script>
+</body>
+</html>
